@@ -180,31 +180,84 @@ OPERAND_SIZE = {'i': 4, 'b': 1, 'w': 2, 'a': 2}
 
 
 def decode(code: bytes, pc: int):
-    """Расшифровать одну команду по адресу pc.
+    if pc < 0 or pc >= len(code):
+        return None
+    if code[pc] not in OPCODES:
+        return None
 
-    Вернуть кортеж (мнемоника, [операнды], адрес_следующей_команды)
-    или None, если такого кода операции нет в OPCODES.
+    name, form = OPCODES[code[pc]]
+    p = pc + 1
+    args = []
 
-    decode(bytes([0x01, 0, 0, 0, 42]), 0)  ->  ('PUSH', [42], 5)
-    decode(bytes([0x2B, 0, 8, 1]), 0)      ->  ('CALL', [8, 1], 4)
-    """
-    # TODO 2.1  Не забудьте: i32 — со знаком (int.from_bytes(..., 'big', signed=True)).
-    raise NotImplementedError('Глава 2: decode')
+    for t in form:
+        size = OPERAND_SIZE[t]
+        if p + size > len(code):
+            return None
+        value = int.from_bytes(code[p:p + size], 'big', signed=(t == 'i'))
+        args.append(value)
+        p = p + size
+
+    return name, args, p
 
 
 def disassemble(cart: Cartridge) -> str:
-    """Листинг всего кода в формате главы 2.
+    code = cart.code
+    labels = {cart.entry}
+    forms = {}
 
-    L_0008:
-      0008  LOAD    0
-      0010  JZ      L_0019
-      006C  PRINTS  0    ; 'ПРИВЕТ, КВАНТ-6!\\n'
+    for name, form in OPCODES.values():
+        forms[name] = form
 
-    Метки L_XXXX — у адресов, на которые ведут переходы/вызовы, и у точки входа.
-    Неизвестный байт печатается как  ??      0x40  и разбор идёт дальше со следующего байта.
-    """
-    # TODO 2.2  Сделайте два прохода: сначала соберите адреса меток, потом печатайте.
-    raise NotImplementedError('Глава 2: disassemble')
+    # Первый проход: собираем адреса меток.
+    pc = 0
+    while pc < len(code):
+        d = decode(code, pc)
+        if d is None:
+            pc = pc + 1
+            continue
+
+        name, args, next_pc = d
+        for i in range(len(args)):
+            if forms[name][i] == 'a':
+                labels.add(args[i])
+
+        pc = next_pc
+
+    # Второй проход: формируем листинг.
+    lines = []
+    pc = 0
+
+    while pc < len(code):
+        if pc in labels:
+            label = f'L_{pc:04X}:'
+            if pc == cart.entry:
+                label = label + '    ; точка входа'
+            lines.append(label)
+
+        d = decode(code, pc)
+        if d is None:
+            lines.append(f'  {pc:04X}  ??      0x{code[pc]:02X}')
+            pc = pc + 1
+            continue
+
+        name, args, next_pc = d
+        values = []
+
+        for i in range(len(args)):
+            if forms[name][i] == 'a':
+                values.append(f'L_{args[i]:04X}')
+            else:
+                values.append(str(args[i]))
+
+        line = f'  {pc:04X}  {name:<8}' + ', '.join(values)
+
+        if name == 'PRINTS' and args[0] < len(cart.consts):
+            line = line + '    ; ' + repr(cart.consts[args[0]])
+
+        lines.append(line.rstrip())
+        pc = next_pc
+
+    return '\n'.join(lines) + '\n'
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -342,6 +395,14 @@ class VM:
         self.trace = trace                        # печатать каждую команду (отладка)
         self.hidden = HIDDEN if hidden is None else hidden
         self.handlers = self._build_handlers()
+
+
+    def op_sub(self,args):
+        a = self.pop_int()
+        b =  self.pop_int()
+        c = b - a
+        self.push(wrap32(c))
+
 
     # ── готовые инструменты ─────────────────────────────────────────────
     def _build_handlers(self):
