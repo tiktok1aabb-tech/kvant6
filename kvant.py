@@ -112,7 +112,6 @@ def load(data: bytes) -> Cartridge:
     """
     # TODO 1.2  Порядок полей: сигнатура, версия, владелец, тип, куча,
     #           глобальные, точка входа, пул строк, код, контрольная сумма.
-
     if len(data) < 36:
         raise LoadError("слишком короткий файл")
     if data[:4] != MAGIC:
@@ -149,8 +148,8 @@ def load(data: bytes) -> Cartridge:
     except UnicodeDecodeError:
         raise LoadError("ошибка UTF-8")
 
-    return Cartridge(owner, kind, heap, nglobals,
-                     entry, consts, code, version)
+    return Cartridge(owner, kind, heap, nglobals, entry,
+                     consts, code, version)
 
 # ════════════════════════════════════════════════════════════════════════
 #  ГЛАВА 2.  Команды и дизассемблер
@@ -180,6 +179,15 @@ OPERAND_SIZE = {'i': 4, 'b': 1, 'w': 2, 'a': 2}
 
 
 def decode(code: bytes, pc: int):
+    """Расшифровать одну команду по адресу pc.
+
+    Вернуть кортеж (мнемоника, [операнды], адрес_следующей_команды)
+    или None, если такого кода операции нет в OPCODES.
+
+    decode(bytes([0x01, 0, 0, 0, 42]), 0)  ->  ('PUSH', [42], 5)
+    decode(bytes([0x2B, 0, 8, 1]), 0)      ->  ('CALL', [8, 1], 4)
+    """
+    # TODO 2.1  Не забудьте: i32 — со знаком (int.from_bytes(..., 'big', signed=True)).
     if pc < 0 or pc >= len(code):
         return None
     if code[pc] not in OPCODES:
@@ -201,6 +209,17 @@ def decode(code: bytes, pc: int):
 
 
 def disassemble(cart: Cartridge) -> str:
+    """Листинг всего кода в формате главы 2.
+
+    L_0008:
+      0008  LOAD    0
+      0010  JZ      L_0019
+      006C  PRINTS  0    ; 'ПРИВЕТ, КВАНТ-6!\\n'
+
+    Метки L_XXXX — у адресов, на которые ведут переходы/вызовы, и у точки входа.
+    Неизвестный байт печатается как  ??      0x40  и разбор идёт дальше со следующего байта.
+    """
+    # TODO 2.2  Сделайте два прохода: сначала соберите адреса меток, потом печатайте.
     code = cart.code
     labels = {cart.entry}
     forms = {}
@@ -210,13 +229,16 @@ def disassemble(cart: Cartridge) -> str:
 
     # Первый проход: собираем адреса меток.
     pc = 0
+
     while pc < len(code):
         d = decode(code, pc)
+
         if d is None:
             pc = pc + 1
             continue
 
         name, args, next_pc = d
+
         for i in range(len(args)):
             if forms[name][i] == 'a':
                 labels.add(args[i])
@@ -235,6 +257,7 @@ def disassemble(cart: Cartridge) -> str:
             lines.append(label)
 
         d = decode(code, pc)
+
         if d is None:
             lines.append(f'  {pc:04X}  ??      0x{code[pc]:02X}')
             pc = pc + 1
@@ -270,19 +293,26 @@ def wrap32(x: int) -> int:
     wrap32(2**31) -> -2147483648      wrap32(65536 * 65536) -> 0
     """
     # TODO 3.1  Подсказка: x & 0xFFFFFFFF, а потом разберитесь со знаком.
-    raise NotImplementedError('Глава 3: wrap32')
+    x = x & 0xFFFFFFFF
+    if x >= 2**31:
+        x = x - 2**32
+    return x
 
 
 def java_div(a: int, b: int) -> int:
     """Частное, округлённое К НУЛЮ:  java_div(-7, 2) -> -3   (а -7 // 2 в Python = -4!)."""
     # TODO 3.2  b == 0 -> raise VMError('деление на ноль')
-    raise NotImplementedError('Глава 3: java_div')
-
+    if b == 0:
+        raise VMError('деление на ноль')
+    q = abs(a) // abs(b)
+    if (a < 0) != (b < 0):
+        q = -q
+    return wrap32(q)
 
 def java_mod(a: int, b: int) -> int:
     """Остаток со знаком делимого:  a - b * java_div(a, b).   java_mod(-7, 2) -> -1."""
     # TODO 3.2
-    raise NotImplementedError('Глава 3: java_mod')
+    return wrap32(a - b * java_div(a, b))
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -396,14 +426,6 @@ class VM:
         self.hidden = HIDDEN if hidden is None else hidden
         self.handlers = self._build_handlers()
 
-
-    def op_sub(self,args):
-        a = self.pop_int()
-        b =  self.pop_int()
-        c = b - a
-        self.push(wrap32(c))
-
-
     # ── готовые инструменты ─────────────────────────────────────────────
     def _build_handlers(self):
         """Таблица диспетчеризации: мнемоника -> метод op_<мнемоника>.
@@ -478,18 +500,24 @@ class VM:
     def push(self, v):
         """Положить значение на стек. Больше STACK_LIMIT — VMError('переполнение стека')."""
         # TODO 3.3
-        raise NotImplementedError('Глава 3: VM.push')
+        if len(self.stack) >= STACK_LIMIT:
+            raise VMError('переполнение стека')
+        self.stack.append(v)
 
     def pop(self):
         """Снять значение. Если стек не выше дна текущего кадра — VMError('стек пуст')."""
         # TODO 3.3  Дно — self.frame.base
-        raise NotImplementedError('Глава 3: VM.pop')
+        if len(self.stack) <= self.frame.base:
+            raise VMError('стек пуст')
+        return self.stack.pop()
 
     def pop_int(self) -> int:
         """Снять ЧИСЛО. Если там ссылка — VMError('ожидалось число')."""
         # TODO 3.3
-        raise NotImplementedError('Глава 3: VM.pop_int')
-
+        v = self.pop()
+        if not isinstance(v, int):
+            raise VMError('ожидалось число')
+        return v
     def pop_ref(self) -> HeapObject:
         """Снять ССЫЛКУ на живой объект. Число — 'ожидалась ссылка';
         освобождённый объект — 'обращение к освобождённому объекту'."""
@@ -510,14 +538,148 @@ class VM:
            VMError(f'pc={pc:04X} {мнемоника}: {msg}') — чтобы было видно, где упало.
         """
         # TODO 3.4
-        raise NotImplementedError('Глава 3: VM.step')
+        pc = self.pc
+        d = decode(self.code, pc)
+
+        if pc < 0 or pc >= len(self.code):
+            raise VMError(f'pc={pc:04X}: адрес вне кода')
+
+        if d is None:
+            raise VMError(f'pc={pc:04X}: неизвестная команда 0x{self.code[pc]:02X}')
+
+        name, args, next_pc = d
+
+        if name not in self.handlers:
+            raise VMError(f'pc={pc:04X}: неизвестная команда 0x{self.code[pc]:02X}')
+
+        self.steps = self.steps + 1
+        self.pc = next_pc
+
+        try:
+            self.handlers[name](args)
+        except VMError as e:
+            raise VMError(f'pc={pc:04X} {name}: {e}') from None
 
     # ── обработчики команд ──────────────────────────────────────────────
     # Каждый получает список операндов args (может быть пустым).
     # Три уже написаны — по ним видно, как устроены остальные.
 
-    def op_nop(self, args):
-        pass
+    def op_pop(self, args):
+        self.pop()
+
+    def op_dup(self, args):
+        a = self.pop()
+        self.push(a)
+        self.push(a)
+
+    def op_swap(self, args):
+        b = self.pop()
+        a = self.pop()
+        self.push(b)
+        self.push(a)
+
+    def op_add(self, args):
+        b = self.pop_int()
+        a = self.pop_int()
+        self.push(wrap32(a + b))
+
+    def op_sub(self, args):
+        a = self.pop_int()
+        b = self.pop_int()
+        c = b - a
+        self.push(wrap32(c))
+
+    def op_mul(self, args):
+        b = self.pop_int()
+        a = self.pop_int()
+        self.push(wrap32(a * b))
+
+    def op_div(self, args):
+        b = self.pop_int()
+        a = self.pop_int()
+        self.push(java_div(a, b))
+
+    def op_mod(self, args):
+        b = self.pop_int()
+        a = self.pop_int()
+        self.push(java_mod(a, b))
+
+    def op_neg(self, args):
+        a = self.pop_int()
+        self.push(wrap32(-a))
+
+    def op_eq(self, args):
+        b = self.pop()
+        a = self.pop()
+        if isinstance(a, int) and isinstance(b, int):
+            self.push(int(a == b))
+        else:
+            self.push(int(a is b))
+
+    def op_lt(self, args):
+        b = self.pop_int()
+        a = self.pop_int()
+        self.push(int(a < b))
+
+    def op_gt(self, args):
+        b = self.pop_int()
+        a = self.pop_int()
+        self.push(int(a > b))
+
+    def op_not(self, args):
+        a = self.pop()
+        self.push(int(isinstance(a, int) and a == 0))
+
+    def op_load(self, args):
+        i = args[0]
+        if i >= NLOCALS:
+            raise VMError('нет такой локальной переменной')
+        self.push(self.frame.locals[i])
+    def op_store(self, args):
+        i = args[0]
+        if i >= NLOCALS:
+            raise VMError('нет такой локальной переменной')
+        self.frame.locals[i] = self.pop()
+
+    def op_gload(self, args):
+        i = args[0]
+        if i >= len(self.globals):
+            raise VMError('нет такой глобальной переменной')
+        self.push(self.globals[i])
+
+    def op_gstore(self, args):
+        i = args[0]
+        if i >= len(self.globals):
+            raise VMError('нет такой глобальной переменной')
+        self.globals[i] = self.pop()
+
+    def op_jmp(self, args):
+        self.pc = args[0]
+
+    def op_jz(self, args):
+        a = self.pop()
+        if isinstance(a, int) and a == 0:
+            self.pc = args[0]
+
+    def op_jnz(self, args):
+        a = self.pop()
+        if not isinstance(a, int) or a != 0:
+            self.pc = args[0]
+
+    def op_print(self, args):
+        a = self.pop_int()
+        self.write(str(a))
+
+    def op_printc(self, args):
+        a = self.pop_int()
+        if a < 0 or a > 0x10FFFF or 0xD800 <= a <= 0xDFFF:
+            raise VMError('недопустимый код символа PRINTC')
+        self.write(chr(a))
+
+    def op_assert(self, args):
+        a = self.pop()
+        if isinstance(a, int) and a == 0:
+            raise VMError(f'ASSERT {args[0]}: тест не пройден')
 
     def op_push(self, args):
         self.push(args[0])
