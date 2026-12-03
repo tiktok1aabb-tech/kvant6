@@ -661,6 +661,9 @@ class VM:
     def op_pop(self, args):
         self.pop()
 
+    def op_nop(self, args):
+        pass
+
     def op_dup(self, args):
         a = self.pop()
         self.push(a)
