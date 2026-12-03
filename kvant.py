@@ -159,6 +159,10 @@ def load(data: bytes) -> Cartridge:
 # Буквы формы:  i — i32 (4 байта со знаком)   b — u8 (1 байт)
 #               w — u16 (номер строки/теста)  a — u16 адрес перехода
 # Например, CALL имеет форму 'ab': сначала адрес (2 байта), потом n (1 байт).
+# 'bb' — два операнда u8.
+# 'ab' — адрес перехода и u8.
+# 'ii' — два числа i32.
+# 'bi' — число u8 и число i32.
 OPCODES = {
     0x00: ('NOP', ''),     0x01: ('PUSH', 'i'),  0x02: ('POP', ''),
     0x03: ('DUP', ''),     0x04: ('SWAP', ''),
@@ -374,7 +378,20 @@ class Heap:
         #           записать в self.log (vm.steps, self.used, 'alloc').
         # TODO 6.3  Перед созданием: если не no_limit и used + (n+1) > capacity —
         #           self.collect(vm); если места всё равно нет — VMError('OUT OF MEMORY').
-        raise NotImplementedError('Глава 4: Heap.alloc')
+
+        if not isinstance(n, int) or n < 1 or n > 4096:
+            raise VMError('неверный размер массива')
+
+        obj = HeapObject(n, fill)
+
+        self.used = self.used + n + 1
+        self.peak = max(self.peak, self.used)
+        self.allocated = self.allocated + 1
+
+        self.objects.append(obj)
+        self.log.append((vm.steps, self.used, 'alloc'))
+
+        return obj
 
     def collect(self, vm):
         """Сборка мусора «пометка и очистка» (mark & sweep). Глава 6."""
@@ -518,11 +535,20 @@ class VM:
         if not isinstance(v, int):
             raise VMError('ожидалось число')
         return v
+
     def pop_ref(self) -> HeapObject:
         """Снять ССЫЛКУ на живой объект. Число — 'ожидалась ссылка';
         освобождённый объект — 'обращение к освобождённому объекту'."""
         # TODO 4.3
-        raise NotImplementedError('Глава 4: VM.pop_ref')
+        v = self.pop()
+
+        if not isinstance(v, HeapObject):
+            raise VMError('ожидалась ссылка')
+
+        if not v.alive:
+            raise VMError('обращение к освобождённому объекту')
+
+        return v
 
     # ── ГЛАВА 3: главный цикл ───────────────────────────────────────────
     def step(self):
@@ -690,8 +716,115 @@ class VM:
     def op_halt(self, args):
         self.halted = True
 
+    def op_sumn(self,args):
+        n = args[0]
+        s1 = []
+        while n!=0:
+            s1.append(self.pop_int())
+            n = n - 1
+        s2 = sum(s1)
+        self.push(wrap32(s2))
+
+    def op_call(self, args): #4 глава
+        address = args[0]
+        n = args[1]
+
+        if n > NLOCALS:
+            raise VMError('слишком много аргументов')
+
+        if len(self.frames) >= FRAME_LIMIT:
+            raise VMError('слишком глубокая рекурсия')
+
+        values = []
+        for i in range(n):
+            values.append(self.pop())
+
+        values.reverse()
+
+        f = Frame(ret=self.pc, base=len(self.stack))
+
+        for i in range(n):
+            f.locals[i] = values[i]
+
+        self.frames.append(f)
+        self.pc = address
+
+    def op_ret(self, args): # 4 глава
+        if len(self.frames) == 1:
+            raise VMError('RET из главной программы')
+
+        v = self.pop()
+        f = self.frame
+
+        del self.stack[f.base:]
+        self.frames.pop()
+        self.pc = f.ret
+        self.push(v)
+
+    def op_new(self, args): #4 глава
+        n = self.pop_int()
+        obj = self.heap.alloc(n, self)
+        self.push(obj)
+
+    def op_getf(self, args): #4 глава
+        i = self.pop_int()
+        obj = self.pop_ref()
+
+        if i < 0 or i >= len(obj.items):
+            raise VMError('индекс вне границ массива')
+
+        self.push(obj.items[i])
+
+    def op_setf(self, args): #4 глава
+        v = self.pop()
+        i = self.pop_int()
+        obj = self.pop_ref()
+
+        if i < 0 or i >= len(obj.items):
+            raise VMError('индекс вне границ массива')
+
+        obj.items[i] = v
+
+    def op_len(self, args): #4 глава
+        obj = self.pop_ref()
+        self.push(len(obj.items))
+
+    def op_meminfo(self, args): #4 глава
+        n = args[0]
+
+        if n == 0:
+            self.push(self.heap.gc_count)
+        elif n == 1:
+            self.push(self.heap.used)
+        elif n == 2:
+            self.push(self.heap.peak)
+        elif n == 3:
+            self.push(self.heap.capacity)
+        else:
+            raise VMError('неверный операнд MEMINFO')
+
+    def op_pix(self, args): #4 глава
+        c = self.pop_int()
+        y = self.pop_int()
+        x = self.pop_int()
+
+        if x < 0 or x > 31 or y < 0 or y > 31:
+            raise VMError('координаты вне экрана')
+
+        if c < 0 or c > 7:
+            raise VMError('неверный цвет PIX')
+
+        self.screen[y][x] = c
+
+
+
+
+
+
+
+
     # TODO 3.5  Напишите остальные обработчики. Имена: op_pop, op_dup, op_swap,
-    #   op_add, op_sub, op_mul, op_div, op_mod, op_neg, op_eq, op_lt, op_gt, op_not,
+    #   op_add, op_sub, op_ op_div, op_mod, op_neg, omul,p_eq, op_lt, op_gt, op_not,
     #   op_load, op_store, op_gload, op_gstore, op_jmp, op_jz, op_jnz,
     #   op_print, op_printc, op_assert                                  (глава 3)
     #   op_call, op_ret, op_new, op_getf, op_setf, op_len, op_meminfo, op_pix (глава 4)
