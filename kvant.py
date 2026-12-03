@@ -332,8 +332,30 @@ def java_mod(a: int, b: int) -> int:
 #
 # Пока команды нет в словаре, машина честно останавливается на ней
 # с ошибкой «неизвестная команда 0x40».
+def x1(a, b):
+    return wrap32(abs(a - b))
 
-HIDDEN = {}
+def x2(a, b):
+    if a > b:
+        return wrap32(a)
+    else:
+        return wrap32(b)
+def x3(a, b):
+    a = abs(a)
+    b = abs(b)
+
+    while b != 0:
+        c = a % b
+        a = b
+        b = c
+
+    return wrap32(a)
+
+HIDDEN = {
+    'X1': x1,
+    'X2': x2,
+    'X3': x3
+}
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -484,6 +506,7 @@ class VM:
     def output(self) -> str:
         return ''.join(self.out)
 
+
     @property
     def frame(self) -> Frame:
         """Текущий кадр."""
@@ -550,7 +573,9 @@ class VM:
 
         return v
 
-    # ── ГЛАВА 3: главный цикл ───────────────────────────────────────────
+
+
+# ── ГЛАВА 3: главный цикл ───────────────────────────────────────────
     def step(self):
         """Выполнить одну команду: выборка -> расшифровка -> исполнение.
 
@@ -716,14 +741,7 @@ class VM:
     def op_halt(self, args):
         self.halted = True
 
-    def op_sumn(self,args):
-        n = args[0]
-        s1 = []
-        while n!=0:
-            s1.append(self.pop_int())
-            n = n - 1
-        s2 = sum(s1)
-        self.push(wrap32(s2))
+
 
     def op_call(self, args): #4 глава
         address = args[0]
@@ -815,8 +833,6 @@ class VM:
             raise VMError('неверный цвет PIX')
 
         self.screen[y][x] = c
-
-
 
 
 
